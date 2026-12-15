@@ -1,26 +1,31 @@
-@import "tailwindcss";
-
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --bg: #050b18;
+  --panel: #0b1730;
+  --line: #123a5c;
+  --cyan: #22d3ee;
+  --text: #d6f4ff;
+  --muted: #6f93a8;
 }
-
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
-}
-
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { height: 100%; }
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background: radial-gradient(circle at 50% 0%, #0a2342 0%, var(--bg) 60%);
+  color: var(--text);
+  font-family: system-ui, sans-serif;
 }
+.app { display: flex; flex-direction: column; height: 100dvh; max-width: 800px; margin: 0 auto; padding: 12px; gap: 10px; }
+.header { display: flex; align-items: center; justify-content: space-between; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+.title { font-size: 20px; letter-spacing: 6px; color: var(--cyan); text-shadow: 0 0 12px var(--cyan); font-weight: 700; }
+.chips { display: flex; gap: 8px; flex-wrap: wrap; }
+.chip { font-size: 11px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); display: flex; align-items: center; gap: 5px; }
+.dot { width: 7px; height: 7px; border-radius: 50%; background: #f59e0b; }
+.dot.on { background: #22c55e; box-shadow: 0 0 6px #22c55e; }
+.chat { flex: 1; overflow-y: auto; border: 1px solid var(--line); border-radius: 12px; background: rgba(11, 23, 48, 0.6); padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+.msg { max-width: 85%; padding: 10px 12px; border-radius: 12px; font-size: 15px; line-height: 1.4; white-space: pre-wrap; }
+.msg.user { align-self: flex-end; background: #0e4a63; border: 1px solid var(--cyan); }
+.msg.jarvis { align-self: flex-start; background: var(--panel); border: 1px solid var(--line); }
+.inputbar { display: flex; gap: 8px; }
+.inputbar input { flex: 1; padding: 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); color: var(--text); font-size: 15px; outline: none; }
+.inputbar input:focus { border-color: var(--cyan); }
+.btn { padding: 0 16px; border-radius: 10px; border: 1px solid var(--cyan); background: transparent; color: var(--cyan); font-size: 15px; cursor: pointer; }
+.btn:disabled { opacity: 0.4; }
