@@ -35,3 +35,121 @@ body {
 .login input:focus { border-color: var(--cyan); }
 .login .btn { padding: 12px; }
 .err { color: #f87171; font-size: 13px; }
+
+/* JARVIS persistent chat history */
+.jarvis-shell {
+  display: flex;
+  width: 100%;
+  min-height: 100vh;
+  overflow: hidden;
+}
+.history-panel {
+  width: 270px;
+  min-width: 230px;
+  display: flex;
+  flex-direction: column;
+  padding: 22px 14px;
+  border-right: 1px solid var(--border, #30343b);
+  background: var(--panel, #11151c);
+}
+.history-brand {
+  font-size: 22px;
+  font-weight: 800;
+  letter-spacing: 4px;
+  padding: 5px 10px 24px;
+}
+.history-new {
+  width: 100%;
+  padding: 12px;
+  border: 1px solid var(--border, #454b55);
+  border-radius: 10px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.history-heading {
+  margin: 28px 8px 12px;
+  font-size: 10px;
+  letter-spacing: 1.5px;
+  opacity: .55;
+}
+.history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  overflow-y: auto;
+}
+.history-item {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  border-radius: 9px;
+  padding: 3px;
+}
+.history-item.active {
+  background: rgba(128, 150, 180, .15);
+}
+.history-select {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border: 0;
+  padding: 9px 7px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.history-action {
+  border: 0;
+  padding: 5px 7px;
+  background: transparent;
+  color: inherit;
+  opacity: .55;
+  cursor: pointer;
+}
+.history-action:hover { opacity: 1; }
+.history-footer {
+  margin-top: auto;
+  padding: 18px 8px 4px;
+  font-size: 12px;
+  opacity: .5;
+}
+.jarvis-main {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+}
+.jarvis-main .chat { flex: 1; }
+.history-error {
+  margin: 12px;
+  padding: 10px;
+  border-radius: 8px;
+  color: #ff9b9b;
+  background: rgba(180, 40, 40, .12);
+  overflow-wrap: anywhere;
+}
+@media (max-width: 650px) {
+  .jarvis-shell { flex-direction: column; }
+  .history-panel {
+    width: 100%;
+    min-width: 0;
+    padding: 10px;
+    border-right: 0;
+    border-bottom: 1px solid var(--border, #30343b);
+  }
+  .history-brand { display: none; }
+  .history-heading { margin: 12px 8px 7px; }
+  .history-list {
+    flex-direction: row;
+    max-height: 55px;
+  }
+  .history-item { min-width: 150px; }
+  .history-footer { display: none; }
+  .jarvis-main { min-height: 75vh; }
+}

@@ -30,8 +30,7 @@ export async function groqChat(
   });
 
   if (!res.ok) {
-    const text = await res.text();
-    throw new Error("Groq " + res.status + ": " + text.slice(0, 300));
+    throw new Error("Groq request failed with status " + res.status);
   }
 
   const data = await res.json();

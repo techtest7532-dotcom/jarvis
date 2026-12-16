@@ -16,13 +16,27 @@ export function createToken(): string {
 
 export function verifyToken(token: string | undefined): boolean {
   if (!token) return false;
-  const [exp, sig] = token.split(".");
-  if (!exp || !sig) return false;
+
+  const parts = token.split(".");
+  if (parts.length !== 2) return false;
+
+  const [exp, sig] = parts;
+
+  if (!/^\d{13}$/.test(exp) || !/^[a-f0-9]{64}$/.test(sig)) {
+    return false;
+  }
+
+  const expiresAt = Number(exp);
+  if (!Number.isSafeInteger(expiresAt) || expiresAt <= Date.now()) {
+    return false;
+  }
+
   try {
-    const a = Buffer.from(sig);
-    const b = Buffer.from(sign(exp));
-    if (a.length !== b.length || !timingSafeEqual(a, b)) return false;
-    return Number(exp) > Date.now();
+    const actual = Buffer.from(sig, "hex");
+    const expected = Buffer.from(sign(exp), "hex");
+
+    return actual.length === expected.length &&
+      timingSafeEqual(actual, expected);
   } catch {
     return false;
   }

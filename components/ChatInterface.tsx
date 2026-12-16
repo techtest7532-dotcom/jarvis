@@ -1,130 +1,362 @@
 "use client";
 
-import { useState, useRef, useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 
 type Msg = { role: "user" | "jarvis"; text: string };
+type Conversation = {
+  id: string;
+  title: string;
+  created_at: string;
+  updated_at: string;
+};
 
-const STORAGE_KEY = "jarvis_chat_v1";
 const GREETING: Msg = {
   role: "jarvis",
   text: "Good evening. JARVIS online. How can I help you?",
 };
 
-export default function ChatInterface() {
+export default function ChatInterface({ onLogout }: { onLogout: () => void }) {
+  const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [activeId, setActiveId] = useState("");
   const [messages, setMessages] = useState<Msg[]>([GREETING]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
+  const [initializing, setInitializing] = useState(true);
   const [aiOnline, setAiOnline] = useState<boolean | null>(null);
-  const [loaded, setLoaded] = useState(false);
+  const [error, setError] = useState("");
   const endRef = useRef<HTMLDivElement>(null);
+  const initializationStarted = useRef(false);
+  const renamingChats = useRef(new Set<string>());
+  const deletingChats = useRef(new Set<string>());
+  const conversationRequest = useRef(0);
+  const creatingChat = useRef(false);
 
-  // Load saved chat once
-  useEffect(() => {
+  async function openConversation(id: string) {
+    const requestId = ++conversationRequest.current;
+    setError("");
+    setLoading(false);
+    setActiveId("");
+
+    const res = await fetch(`/api/conversations/${id}/messages`);
+    const data = await res.json();
+
+    if (!res.ok) throw new Error(data.error || "Could not load chat");
+    if (requestId !== conversationRequest.current) return;
+
+    const loaded: Msg[] = (data.messages || []).map(
+      (m: { role: string; content: string }) => ({
+        role: m.role === "user" ? "user" : "jarvis",
+        text: m.content,
+      })
+    );
+
+    setActiveId(id);
+    setMessages(loaded.length ? loaded : [GREETING]);
+    setLoading(false);
+  }
+
+  async function createChat() {
+    if (creatingChat.current) return;
+
+    creatingChat.current = true;
+    const requestId = ++conversationRequest.current;
+    setError("");
+
     try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          const valid = parsed.filter(
-            (m) =>
-              m &&
-              (m.role === "user" || m.role === "jarvis") &&
-              typeof m.text === "string"
-          );
-          if (valid.length > 0) setMessages(valid);
-        }
+      const res = await fetch("/api/conversations", { method: "POST" });
+      const data = await res.json();
+
+      if (!res.ok) throw new Error(data.error || "Could not create chat");
+
+      const conversation: Conversation = data.conversation;
+      if (!conversation?.id) throw new Error("Invalid conversation response");
+
+      setConversations((old) => [
+        conversation,
+        ...old.filter((c) => c.id !== conversation.id),
+      ]);
+
+      if (requestId === conversationRequest.current) {
+        setActiveId(conversation.id);
+        setMessages([GREETING]);
+        setLoading(false);
       }
-    } catch {
-      // ignore broken storage
+    } finally {
+      creatingChat.current = false;
     }
-    setLoaded(true);
-  }, []);
+  }
 
-  // Save chat whenever it changes
+  async function refreshConversations() {
+    const res = await fetch("/api/conversations");
+    const data = await res.json();
+
+    if (!res.ok) throw new Error(data.error || "Could not load chat history");
+
+    setConversations(data.conversations || []);
+    return data.conversations as Conversation[];
+  }
+
   useEffect(() => {
-    if (!loaded) return;
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(messages.slice(-100)));
-    } catch {
-      // ignore storage errors
+    async function initialize() {
+      if (initializationStarted.current) return;
+      initializationStarted.current = true;
+
+      try {
+        const list = await refreshConversations();
+
+        if (list.length > 0) {
+          await openConversation(list[0].id);
+        } else {
+          await createChat();
+        }
+      } catch (e) {
+        setError(e instanceof Error ? e.message : "Initialization failed");
+      } finally {
+        setInitializing(false);
+      }
     }
-  }, [messages, loaded]);
+
+    initialize();
+  }, []);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, loading]);
 
-  function newChat() {
-    if (loading) return;
-    setMessages([GREETING]);
+  async function logout() {
+    try {
+      const res = await fetch("/api/auth/logout", { method: "POST" });
+      const data = await res.json().catch(() => ({}));
+
+      if (!res.ok) {
+        throw new Error(data.error || "Logout failed");
+      }
+
+      onLogout();
+    } catch {
+      setError("Logout request failed. Please try again.");
+    }
   }
 
   async function send() {
     const text = input.trim();
-    if (!text || loading) return;
+    const conversationId = activeId;
+    const requestId = conversationRequest.current;
+
+    if (!text || loading || !conversationId) return;
 
     const updated: Msg[] = [...messages, { role: "user", text }];
     setMessages(updated);
     setInput("");
     setLoading(true);
-
-    const history = updated.slice(-20).map((m) => ({
-      role: m.role === "user" ? "user" : "assistant",
-      content: m.text,
-    }));
+    setError("");
 
     try {
+      const history = updated.slice(-40).map((m) => ({
+        role: m.role === "user" ? "user" : "assistant",
+        content: m.text,
+      }));
+
       const res = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ messages: history }),
+        body: JSON.stringify({
+          conversationId,
+          messages: history,
+        }),
       });
+
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Request failed");
-      setMessages((m) => [...m, { role: "jarvis", text: data.reply }]);
+
+      if (
+        requestId !== conversationRequest.current ||
+        conversationId !== activeId
+      ) return;
+
+      setMessages((old) => [...old, { role: "jarvis", text: data.reply }]);
       setAiOnline(true);
-    } catch {
-      setAiOnline(false);
-      setMessages((m) => [
-        ...m,
-        { role: "jarvis", text: "Sorry, AI se connect nahi ho paya. Thodi der baad try karo." },
-      ]);
+      try {
+        await refreshConversations();
+      } catch {
+        setError("Reply sent, but conversation list could not refresh.");
+      }
+    } catch (e) {
+      if (
+        requestId === conversationRequest.current &&
+        conversationId === activeId
+      ) {
+        setAiOnline(false);
+        setInput(text);
+        setError(e instanceof Error ? e.message : "Chat failed");
+      }
     } finally {
-      setLoading(false);
+      if (requestId === conversationRequest.current) {
+        setLoading(false);
+      }
+    }
+  }
+
+  async function renameChat(chat: Conversation) {
+    if (renamingChats.current.has(chat.id)) return;
+
+    const title = window.prompt("New chat name:", chat.title);
+    if (title === null) return;
+
+    const cleanTitle = title.trim();
+
+    if (!cleanTitle || cleanTitle.length > 80) {
+      setError("Chat name must contain 1–80 characters.");
+      return;
+    }
+
+    renamingChats.current.add(chat.id);
+
+    try {
+      const res = await fetch(`/api/conversations/${chat.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: cleanTitle }),
+      });
+
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Rename failed");
+
+      setConversations((old) =>
+        old.map((c) => c.id === chat.id ? data.conversation : c)
+      );
+      setError("");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Rename failed");
+    } finally {
+      renamingChats.current.delete(chat.id);
+    }
+  }
+
+  async function deleteChat(chat: Conversation) {
+    if (deletingChats.current.has(chat.id)) return;
+    if (!window.confirm(`Delete "${chat.title}" permanently?`)) return;
+
+    deletingChats.current.add(chat.id);
+
+    try {
+      const res = await fetch(`/api/conversations/${chat.id}`, {
+        method: "DELETE",
+      });
+      const data = await res.json();
+
+      if (!res.ok) throw new Error(data.error || "Delete failed");
+
+      const remaining = conversations.filter((c) => c.id !== chat.id);
+      setConversations((old) => old.filter((c) => c.id !== chat.id));
+
+      if (activeId === chat.id) {
+        if (remaining.length) {
+          await openConversation(remaining[0].id);
+        } else {
+          setActiveId("");
+          setMessages([GREETING]);
+          await createChat();
+        }
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Delete failed");
+    } finally {
+      deletingChats.current.delete(chat.id);
     }
   }
 
   return (
-    <main className="app">
-      <header className="header">
-        <div className="title">JARVIS</div>
-        <div className="chips">
-          <span className="chip"><span className="dot on" /> System</span>
-          <span className="chip">
-            <span className={aiOnline ? "dot on" : "dot"} /> AI
-          </span>
-          <span className="chip"><span className="dot" /> Voice</span>
-          <button className="btn small" onClick={newChat}>New chat</button>
+    <main className="jarvis-shell">
+      <aside className="history-panel">
+        <div className="history-brand">JARVIS</div>
+        <button
+          className="history-new"
+          onClick={() => createChat().catch((e) => setError(e.message))}
+          disabled={loading || initializing}
+        >
+          + New chat
+        </button>
+
+        <div className="history-heading">YOUR CONVERSATIONS</div>
+
+        <div className="history-list">
+          {conversations.map((chat) => (
+            <div
+              key={chat.id}
+              className={`history-item ${activeId === chat.id ? "active" : ""}`}
+            >
+              <button
+                className="history-select"
+                onClick={() =>
+                  openConversation(chat.id).catch((e) => setError(e.message))
+                }
+                disabled={initializing}
+              >
+                {chat.title}
+              </button>
+              <button
+                className="history-action"
+                title="Rename"
+                onClick={() => renameChat(chat)}
+              >
+                ✎
+              </button>
+              <button
+                className="history-action"
+                title="Delete"
+                onClick={() => deleteChat(chat)}
+              >
+                ×
+              </button>
+            </div>
+          ))}
         </div>
-      </header>
+        <div className="history-footer">Private workspace</div>
+      </aside>
 
-      <section className="chat">
-        {messages.map((m, i) => (
-          <div key={i} className={"msg " + m.role}>{m.text}</div>
-        ))}
-        {loading && <div className="msg jarvis">Thinking...</div>}
-        <div ref={endRef} />
+      <section className="jarvis-main">
+        <header className="header">
+          <div className="title">JARVIS</div>
+          <div className="chips">
+            <span className="chip"><span className="dot on" /> System</span>
+            <span className="chip">
+              <span className={aiOnline ? "dot on" : "dot"} /> AI
+            </span>
+            <span className="chip"><span className="dot" /> Voice (coming soon)</span>
+          </div>
+          <button className="btn" onClick={logout} disabled={loading}>
+            Logout
+          </button>
+        </header>
+
+        <section className="chat">
+          {initializing && <div className="msg jarvis">Loading conversations...</div>}
+          {messages.map((m, i) => (
+            <div key={i} className={"msg " + m.role}>{m.text}</div>
+          ))}
+          {loading && <div className="msg jarvis">Thinking...</div>}
+          {error && <div className="history-error">{error}</div>}
+          <div ref={endRef} />
+        </section>
+
+        <div className="inputbar">
+          <input
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && send()}
+            placeholder="Message JARVIS..."
+            disabled={initializing || !activeId}
+          />
+          <button
+            className="btn"
+            onClick={send}
+            disabled={loading || initializing || !activeId}
+          >
+            Send
+          </button>
+        </div>
       </section>
-
-      <div className="inputbar">
-        <input
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && send()}
-          placeholder="Message JARVIS..."
-        />
-        <button className="btn" onClick={send} disabled={loading}>Send</button>
-      </div>
     </main>
   );
 }

@@ -10,7 +10,7 @@ export default function Page() {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    fetch("/api/auth/status")
+    fetch("/api/auth/status", { cache: "no-store" })
       .then((r) => r.json())
       .then((d) => setAuthed(Boolean(d.authed)))
       .catch(() => setAuthed(false));
@@ -38,7 +38,16 @@ export default function Page() {
   }
 
   if (authed === null) return <main className="app" />;
-  if (authed) return <ChatInterface />;
+  if (authed) {
+    return (
+      <ChatInterface
+        onLogout={() => {
+          setAuthed(false);
+          setError("");
+        }}
+      />
+    );
+  }
 
   return (
     <main className="app">
