@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { askJarvis } from "@/lib/ai";
 import type { ChatMessage } from "@/lib/ai/groq";
 import { rateLimit } from "@/lib/security/rateLimit";
+import { isAuthed } from "@/lib/security/auth";
 
 export async function POST(req: Request) {
   const ip =
@@ -12,6 +13,10 @@ export async function POST(req: Request) {
       { error: "Too many requests. Thoda ruko." },
       { status: 429 }
     );
+  }
+
+  if (!isAuthed(req)) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
   let body: unknown;

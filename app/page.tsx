@@ -1,129 +1,60 @@
 "use client";
 
-import { useState, useRef, useEffect } from "react";
+import { useState, useEffect } from "react";
+import ChatInterface from "@/components/ChatInterface";
 
-type Msg = { role: "user" | "jarvis"; text: string };
+export default function Page() {
+  const [authed, setAuthed] = useState<boolean | null>(null);
+  const [passcode, setPasscode] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
 
-const STORAGE_KEY = "jarvis_chat_v1";
-const GREETING: Msg = {
-  role: "jarvis",
-  text: "Good evening. JARVIS online. How can I help you?",
-};
-
-export default function Home() {
-  const [messages, setMessages] = useState<Msg[]>([GREETING]);
-  const [input, setInput] = useState("");
-  const [loading, setLoading] = useState(false);
-  const [aiOnline, setAiOnline] = useState<boolean | null>(null);
-  const [loaded, setLoaded] = useState(false);
-  const endRef = useRef<HTMLDivElement>(null);
-
-  // Load saved chat once
   useEffect(() => {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          const valid = parsed.filter(
-            (m) =>
-              m &&
-              (m.role === "user" || m.role === "jarvis") &&
-              typeof m.text === "string"
-          );
-          if (valid.length > 0) setMessages(valid);
-        }
-      }
-    } catch {
-      // ignore broken storage
-    }
-    setLoaded(true);
+    fetch("/api/auth/status")
+      .then((r) => r.json())
+      .then((d) => setAuthed(Boolean(d.authed)))
+      .catch(() => setAuthed(false));
   }, []);
 
-  // Save chat whenever it changes
-  useEffect(() => {
-    if (!loaded) return;
+  async function login() {
+    if (!passcode || busy) return;
+    setBusy(true);
+    setError("");
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(messages.slice(-100)));
-    } catch {
-      // ignore storage errors
-    }
-  }, [messages, loaded]);
-
-  useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages, loading]);
-
-  function newChat() {
-    if (loading) return;
-    setMessages([GREETING]);
-  }
-
-  async function send() {
-    const text = input.trim();
-    if (!text || loading) return;
-
-    const updated: Msg[] = [...messages, { role: "user", text }];
-    setMessages(updated);
-    setInput("");
-    setLoading(true);
-
-    const history = updated.slice(-20).map((m) => ({
-      role: m.role === "user" ? "user" : "assistant",
-      content: m.text,
-    }));
-
-    try {
-      const res = await fetch("/api/chat", {
+      const res = await fetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ messages: history }),
+        body: JSON.stringify({ passcode }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Request failed");
-      setMessages((m) => [...m, { role: "jarvis", text: data.reply }]);
-      setAiOnline(true);
-    } catch {
-      setAiOnline(false);
-      setMessages((m) => [
-        ...m,
-        { role: "jarvis", text: "Sorry, AI se connect nahi ho paya. Thodi der baad try karo." },
-      ]);
+      if (!res.ok) throw new Error(data.error || "Login failed");
+      setPasscode("");
+      setAuthed(true);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Login failed");
     } finally {
-      setLoading(false);
+      setBusy(false);
     }
   }
+
+  if (authed === null) return <main className="app" />;
+  if (authed) return <ChatInterface />;
 
   return (
     <main className="app">
-      <header className="header">
+      <div className="login">
         <div className="title">JARVIS</div>
-        <div className="chips">
-          <span className="chip"><span className="dot on" /> System</span>
-          <span className="chip">
-            <span className={aiOnline ? "dot on" : "dot"} /> AI
-          </span>
-          <span className="chip"><span className="dot" /> Voice</span>
-          <button className="btn small" onClick={newChat}>New chat</button>
-        </div>
-      </header>
-
-      <section className="chat">
-        {messages.map((m, i) => (
-          <div key={i} className={"msg " + m.role}>{m.text}</div>
-        ))}
-        {loading && <div className="msg jarvis">Thinking...</div>}
-        <div ref={endRef} />
-      </section>
-
-      <div className="inputbar">
         <input
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && send()}
-          placeholder="Message JARVIS..."
+          type="password"
+          value={passcode}
+          onChange={(e) => setPasscode(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && login()}
+          placeholder="Passcode"
         />
-        <button className="btn" onClick={send} disabled={loading}>Send</button>
+        {error && <div className="err">{error}</div>}
+        <button className="btn" onClick={login} disabled={busy}>
+          Unlock
+        </button>
       </div>
     </main>
   );
