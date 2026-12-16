@@ -29,3 +29,4 @@ body {
 .inputbar input:focus { border-color: var(--cyan); }
 .btn { padding: 0 16px; border-radius: 10px; border: 1px solid var(--cyan); background: transparent; color: var(--cyan); font-size: 15px; cursor: pointer; }
 .btn:disabled { opacity: 0.4; }
+.btn.small { padding: 4px 10px; font-size: 12px; }

@@ -4,18 +4,60 @@ import { useState, useRef, useEffect } from "react";
 
 type Msg = { role: "user" | "jarvis"; text: string };
 
+const STORAGE_KEY = "jarvis_chat_v1";
+const GREETING: Msg = {
+  role: "jarvis",
+  text: "Good evening. JARVIS online. How can I help you?",
+};
+
 export default function Home() {
-  const [messages, setMessages] = useState<Msg[]>([
-    { role: "jarvis", text: "Good evening. JARVIS online. How can I help you?" },
-  ]);
+  const [messages, setMessages] = useState<Msg[]>([GREETING]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [aiOnline, setAiOnline] = useState<boolean | null>(null);
+  const [loaded, setLoaded] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
+
+  // Load saved chat once
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          const valid = parsed.filter(
+            (m) =>
+              m &&
+              (m.role === "user" || m.role === "jarvis") &&
+              typeof m.text === "string"
+          );
+          if (valid.length > 0) setMessages(valid);
+        }
+      }
+    } catch {
+      // ignore broken storage
+    }
+    setLoaded(true);
+  }, []);
+
+  // Save chat whenever it changes
+  useEffect(() => {
+    if (!loaded) return;
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(messages.slice(-100)));
+    } catch {
+      // ignore storage errors
+    }
+  }, [messages, loaded]);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, loading]);
+
+  function newChat() {
+    if (loading) return;
+    setMessages([GREETING]);
+  }
 
   async function send() {
     const text = input.trim();
@@ -62,6 +104,7 @@ export default function Home() {
             <span className={aiOnline ? "dot on" : "dot"} /> AI
           </span>
           <span className="chip"><span className="dot" /> Voice</span>
+          <button className="btn small" onClick={newChat}>New chat</button>
         </div>
       </header>
 
