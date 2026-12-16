@@ -1,8 +1,19 @@
 import { NextResponse } from "next/server";
 import { askJarvis } from "@/lib/ai";
 import type { ChatMessage } from "@/lib/ai/groq";
+import { rateLimit } from "@/lib/security/rateLimit";
 
 export async function POST(req: Request) {
+  const ip =
+    req.headers.get("x-forwarded-for")?.split(",")[0].trim() || "local";
+  if (!rateLimit(ip)) {
+    console.warn("[JARVIS] rate limit hit: " + ip);
+    return NextResponse.json(
+      { error: "Too many requests. Thoda ruko." },
+      { status: 429 }
+    );
+  }
+
   let body: unknown;
   try {
     body = await req.json();
@@ -31,8 +42,10 @@ export async function POST(req: Request) {
     history.push({ role, content });
   }
 
+  const start = Date.now();
   try {
     const reply = await askJarvis(history);
+    console.info("[JARVIS] chat ok in " + (Date.now() - start) + "ms");
     return NextResponse.json({ reply });
   } catch (e) {
     console.error("[JARVIS] chat failed: " + String(e));
