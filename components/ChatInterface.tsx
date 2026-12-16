@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import VoiceControls from "@/components/VoiceInterface";
+import { speak } from "@/lib/voice/speech";
 
 type Msg = { role: "user" | "jarvis"; text: string };
 type Conversation = {
@@ -24,6 +26,8 @@ export default function ChatInterface({ onLogout }: { onLogout: () => void }) {
   const [initializing, setInitializing] = useState(true);
   const [aiOnline, setAiOnline] = useState<boolean | null>(null);
   const [error, setError] = useState("");
+  const [voiceOn, setVoiceOn] = useState(false);
+  const sendRef = useRef<(text?: string) => void>(() => {});
   const endRef = useRef<HTMLDivElement>(null);
   const initializationStarted = useRef(false);
   const renamingChats = useRef(new Set<string>());
@@ -138,8 +142,8 @@ export default function ChatInterface({ onLogout }: { onLogout: () => void }) {
     }
   }
 
-  async function send() {
-    const text = input.trim();
+  async function send(override?: string) {
+    const text = (override ?? input).trim();
     const conversationId = activeId;
     const requestId = conversationRequest.current;
 
@@ -175,6 +179,7 @@ export default function ChatInterface({ onLogout }: { onLogout: () => void }) {
       ) return;
 
       setMessages((old) => [...old, { role: "jarvis", text: data.reply }]);
+      if (voiceOn) speak(data.reply);
       setAiOnline(true);
       try {
         await refreshConversations();
@@ -266,6 +271,10 @@ export default function ChatInterface({ onLogout }: { onLogout: () => void }) {
     }
   }
 
+  useEffect(() => {
+    sendRef.current = send;
+  });
+
   return (
     <main className="jarvis-shell">
       <aside className="history-panel">
@@ -348,9 +357,16 @@ export default function ChatInterface({ onLogout }: { onLogout: () => void }) {
             placeholder="Message JARVIS..."
             disabled={initializing || !activeId}
           />
+          <VoiceControls
+            onTranscript={(t) => sendRef.current(t)}
+            onError={setError}
+            disabled={loading || initializing || !activeId}
+            voiceOn={voiceOn}
+            onToggleVoice={() => setVoiceOn((v) => !v)}
+          />
           <button
             className="btn"
-            onClick={send}
+            onClick={() => send()}
             disabled={loading || initializing || !activeId}
           >
             Send

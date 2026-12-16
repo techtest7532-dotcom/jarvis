@@ -153,3 +153,5 @@ body {
   .history-footer { display: none; }
   .jarvis-main { min-height: 75vh; }
 }
+.btn.icon { padding: 0 12px; font-size: 18px; }
+.btn.listening { background: var(--cyan); color: #001018; }
