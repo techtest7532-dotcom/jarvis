@@ -35,10 +35,13 @@ export default function VoiceControls({
   const convoRef = useRef(convoOn);
   const startRef = useRef<() => void>(() => {});
   const lastTick = useRef(listenTick);
+  const [lang, setLang] = useState<"en-IN" | "hi-IN">("en-IN");
+  const langRef = useRef<"en-IN" | "hi-IN">("en-IN");
 
   useEffect(() => {
     cbRef.current = onTranscript;
     convoRef.current = convoOn;
+    langRef.current = lang;
   });
 
   useEffect(() => {
@@ -57,7 +60,7 @@ export default function VoiceControls({
     onError("");
 
     const rec = new Ctor();
-    rec.lang = "en-IN";
+    rec.lang = langRef.current;
     rec.interimResults = false;
     rec.continuous = false;
     rec.maxAlternatives = 1;
@@ -137,6 +140,14 @@ export default function VoiceControls({
         aria-label="Toggle voice reply"
       >
         {voiceOn ? "🔊" : "🔇"}
+      </button>
+      <button
+        className="btn icon"
+        onClick={() => setLang((l) => (l === "en-IN" ? "hi-IN" : "en-IN"))}
+        title="Mic language"
+        aria-label="Switch mic language"
+      >
+        {lang === "en-IN" ? "EN" : "हि"}
       </button>
       <button
         className={convoOn ? "btn icon listening" : "btn icon"}
