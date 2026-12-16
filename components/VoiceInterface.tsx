@@ -13,6 +13,9 @@ type Props = {
   disabled?: boolean;
   voiceOn: boolean;
   onToggleVoice: () => void;
+  convoOn: boolean;
+  onConvoChange: (on: boolean) => void;
+  listenTick: number;
 };
 
 export default function VoiceControls({
@@ -21,14 +24,21 @@ export default function VoiceControls({
   disabled,
   voiceOn,
   onToggleVoice,
+  convoOn,
+  onConvoChange,
+  listenTick,
 }: Props) {
   const [listening, setListening] = useState(false);
   const [supported, setSupported] = useState(true);
   const recRef = useRef<RecognitionLike | null>(null);
   const cbRef = useRef(onTranscript);
+  const convoRef = useRef(convoOn);
+  const startRef = useRef<() => void>(() => {});
+  const lastTick = useRef(listenTick);
 
   useEffect(() => {
     cbRef.current = onTranscript;
+    convoRef.current = convoOn;
   });
 
   useEffect(() => {
@@ -38,11 +48,8 @@ export default function VoiceControls({
     };
   }, []);
 
-  function toggleMic() {
-    if (listening) {
-      recRef.current?.stop();
-      return;
-    }
+  function startListening() {
+    if (recRef.current) return;
     const Ctor = getRecognitionCtor();
     if (!Ctor) return;
 
@@ -60,13 +67,15 @@ export default function VoiceControls({
       if (text) cbRef.current(text);
     };
     rec.onerror = (e) => {
+      if (e.error === "aborted") return;
       if (e.error === "not-allowed") {
         onError("Mic permission blocked hai. Browser settings mein allow karo.");
       } else if (e.error === "no-speech") {
-        onError("Kuch sunai nahi diya. Dobara try karo.");
-      } else if (e.error !== "aborted") {
+        onError("Kuch sunai nahi diya, conversation mode band.");
+      } else {
         onError("Voice error: " + e.error);
       }
+      onConvoChange(false);
     };
     rec.onend = () => {
       setListening(false);
@@ -78,7 +87,39 @@ export default function VoiceControls({
       rec.start();
       setListening(true);
     } catch {
+      recRef.current = null;
       onError("Mic start nahi ho paya.");
+      onConvoChange(false);
+    }
+  }
+
+  useEffect(() => {
+    startRef.current = startListening;
+  });
+
+  useEffect(() => {
+    if (listenTick !== lastTick.current) {
+      lastTick.current = listenTick;
+      if (convoRef.current) startRef.current();
+    }
+  }, [listenTick]);
+
+  function toggleMic() {
+    if (listening) {
+      recRef.current?.stop();
+      return;
+    }
+    startListening();
+  }
+
+  function toggleConvo() {
+    if (convoOn) {
+      onConvoChange(false);
+      recRef.current?.abort();
+      stopSpeaking();
+    } else {
+      onConvoChange(true);
+      startListening();
     }
   }
 
@@ -96,6 +137,15 @@ export default function VoiceControls({
         aria-label="Toggle voice reply"
       >
         {voiceOn ? "🔊" : "🔇"}
+      </button>
+      <button
+        className={convoOn ? "btn icon listening" : "btn icon"}
+        onClick={toggleConvo}
+        disabled={disabled || !supported}
+        title="Conversation mode"
+        aria-label="Toggle conversation mode"
+      >
+        🎧
       </button>
       <button
         className={listening ? "btn icon listening" : "btn icon"}

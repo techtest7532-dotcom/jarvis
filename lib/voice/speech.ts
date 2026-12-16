@@ -24,19 +24,35 @@ export function getRecognitionCtor(): RecognitionCtor | null {
   return w.SpeechRecognition || w.webkitSpeechRecognition || null;
 }
 
+let speakToken = 0;
+
 export function stopSpeaking() {
+  speakToken++;
   if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
   window.speechSynthesis.cancel();
 }
 
-export function speak(text: string) {
-  if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+export function speak(text: string, onDone?: () => void) {
+  if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+    onDone?.();
+    return;
+  }
   window.speechSynthesis.cancel();
+  const mine = ++speakToken;
   const clean = text.replace(/[*_`#>]/g, "").slice(0, 1500);
-  if (!clean.trim()) return;
+  if (!clean.trim()) {
+    onDone?.();
+    return;
+  }
   const utterance = new SpeechSynthesisUtterance(clean);
   utterance.lang = /[\u0900-\u097F]/.test(clean) ? "hi-IN" : "en-IN";
   utterance.rate = 1;
   utterance.pitch = 0.95;
+  utterance.onend = () => {
+    if (mine === speakToken) onDone?.();
+  };
+  utterance.onerror = () => {
+    if (mine === speakToken) onDone?.();
+  };
   window.speechSynthesis.speak(utterance);
 }

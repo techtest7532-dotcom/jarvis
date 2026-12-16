@@ -27,6 +27,10 @@ export default function ChatInterface({ onLogout }: { onLogout: () => void }) {
   const [aiOnline, setAiOnline] = useState<boolean | null>(null);
   const [error, setError] = useState("");
   const [voiceOn, setVoiceOn] = useState(false);
+  const [convoOn, setConvoOn] = useState(false);
+  const [listenTick, setListenTick] = useState(0);
+  const voiceRef = useRef(false);
+  const convoRef = useRef(false);
   const sendRef = useRef<(text?: string) => void>(() => {});
   const endRef = useRef<HTMLDivElement>(null);
   const initializationStarted = useRef(false);
@@ -179,7 +183,13 @@ export default function ChatInterface({ onLogout }: { onLogout: () => void }) {
       ) return;
 
       setMessages((old) => [...old, { role: "jarvis", text: data.reply }]);
-      if (voiceOn) speak(data.reply);
+      if (voiceRef.current) {
+        speak(data.reply, () => {
+          if (convoRef.current) setListenTick((t) => t + 1);
+        });
+      } else if (convoRef.current) {
+        setListenTick((t) => t + 1);
+      }
       setAiOnline(true);
       try {
         await refreshConversations();
@@ -194,6 +204,7 @@ export default function ChatInterface({ onLogout }: { onLogout: () => void }) {
         setAiOnline(false);
         setInput(text);
         setError(e instanceof Error ? e.message : "Chat failed");
+        setConvoOn(false);
       }
     } finally {
       if (requestId === conversationRequest.current) {
@@ -273,6 +284,8 @@ export default function ChatInterface({ onLogout }: { onLogout: () => void }) {
 
   useEffect(() => {
     sendRef.current = send;
+    voiceRef.current = voiceOn;
+    convoRef.current = convoOn;
   });
 
   return (
@@ -362,7 +375,16 @@ export default function ChatInterface({ onLogout }: { onLogout: () => void }) {
             onError={setError}
             disabled={loading || initializing || !activeId}
             voiceOn={voiceOn}
-            onToggleVoice={() => setVoiceOn((v) => !v)}
+            onToggleVoice={() => {
+              if (voiceOn) setConvoOn(false);
+              setVoiceOn((v) => !v);
+            }}
+            convoOn={convoOn}
+            onConvoChange={(on) => {
+              setConvoOn(on);
+              if (on) setVoiceOn(true);
+            }}
+            listenTick={listenTick}
           />
           <button
             className="btn"
