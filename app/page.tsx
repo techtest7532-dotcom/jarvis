@@ -9,21 +9,47 @@ export default function Home() {
     { role: "jarvis", text: "Good evening. JARVIS online. How can I help you?" },
   ]);
   const [input, setInput] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [aiOnline, setAiOnline] = useState<boolean | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages]);
+  }, [messages, loading]);
 
-  function send() {
+  async function send() {
     const text = input.trim();
-    if (!text) return;
-    setMessages((m) => [
-      ...m,
-      { role: "user", text },
-      { role: "jarvis", text: "AI brain abhi connected nahi hai. Phase 1C mein Groq jodenge." },
-    ]);
+    if (!text || loading) return;
+
+    const updated: Msg[] = [...messages, { role: "user", text }];
+    setMessages(updated);
     setInput("");
+    setLoading(true);
+
+    const history = updated.slice(-20).map((m) => ({
+      role: m.role === "user" ? "user" : "assistant",
+      content: m.text,
+    }));
+
+    try {
+      const res = await fetch("/api/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ messages: history }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Request failed");
+      setMessages((m) => [...m, { role: "jarvis", text: data.reply }]);
+      setAiOnline(true);
+    } catch {
+      setAiOnline(false);
+      setMessages((m) => [
+        ...m,
+        { role: "jarvis", text: "Sorry, AI se connect nahi ho paya. Thodi der baad try karo." },
+      ]);
+    } finally {
+      setLoading(false);
+    }
   }
 
   return (
@@ -32,7 +58,9 @@ export default function Home() {
         <div className="title">JARVIS</div>
         <div className="chips">
           <span className="chip"><span className="dot on" /> System</span>
-          <span className="chip"><span className="dot" /> AI</span>
+          <span className="chip">
+            <span className={aiOnline ? "dot on" : "dot"} /> AI
+          </span>
           <span className="chip"><span className="dot" /> Voice</span>
         </div>
       </header>
@@ -41,6 +69,7 @@ export default function Home() {
         {messages.map((m, i) => (
           <div key={i} className={"msg " + m.role}>{m.text}</div>
         ))}
+        {loading && <div className="msg jarvis">Thinking...</div>}
         <div ref={endRef} />
       </section>
 
@@ -51,7 +80,7 @@ export default function Home() {
           onKeyDown={(e) => e.key === "Enter" && send()}
           placeholder="Message JARVIS..."
         />
-        <button className="btn" onClick={send}>Send</button>
+        <button className="btn" onClick={send} disabled={loading}>Send</button>
       </div>
     </main>
   );
