@@ -155,3 +155,6 @@ body {
 }
 .btn.icon { padding: 0 12px; font-size: 18px; }
 .btn.listening { background: var(--cyan); color: #001018; }
+.inputbar { flex-wrap: wrap; }
+.inputbar input { flex: 1 1 100%; min-width: 0; }
+.inputbar .btn { flex: 1; padding: 12px 0; }
