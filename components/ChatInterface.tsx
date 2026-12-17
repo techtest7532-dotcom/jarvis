@@ -14,6 +14,27 @@ type Conversation = {
 
 type MemorySuggestion = { category: string; content: string };
 
+function renderMessageText(text: string) {
+  const segments = text.split(/(https?:\/\/[^\s<>"']+)/g);
+
+  return segments.map((segment, index) => {
+    const isUrl = /^https?:\/\//i.test(segment);
+    const trailing = isUrl ? (segment.match(/[),.;!?]+$/)?.[0] ?? "") : "";
+    const href = trailing ? segment.slice(0, -trailing.length) : segment;
+
+    return (
+      <span key={index}>
+        {isUrl && href ? (
+          <a href={href} target="_blank" rel="noopener noreferrer">{href}</a>
+        ) : (
+          segment
+        )}
+        {trailing}
+      </span>
+    );
+  });
+}
+
 const GREETING: Msg = {
   role: "jarvis",
   text: "Good evening. JARVIS online. How can I help you?",
@@ -30,6 +51,7 @@ export default function ChatInterface({ onLogout }: { onLogout: () => void }) {
   const [error, setError] = useState("");
   const [memorySuggestions, setMemorySuggestions] = useState<MemorySuggestion[]>([]);
   const [savingMemory, setSavingMemory] = useState("");
+  const [researchMode, setResearchMode] = useState(false);
   const [voiceOn, setVoiceOn] = useState(false);
   const [convoOn, setConvoOn] = useState(false);
   const [listenTick, setListenTick] = useState(0);
@@ -177,6 +199,7 @@ export default function ChatInterface({ onLogout }: { onLogout: () => void }) {
         body: JSON.stringify({
           conversationId,
           messages: history,
+          research: researchMode,
         }),
       });
 
@@ -428,7 +451,7 @@ export default function ChatInterface({ onLogout }: { onLogout: () => void }) {
         <section className="chat">
           {initializing && <div className="msg jarvis">Loading conversations...</div>}
           {messages.map((m, i) => (
-            <div key={i} className={"msg " + m.role}>{m.text}</div>
+            <div key={i} className={"msg " + m.role}>{renderMessageText(m.text)}</div>
           ))}
           {loading && <div className="msg jarvis">Thinking...</div>}
 
@@ -480,6 +503,16 @@ export default function ChatInterface({ onLogout }: { onLogout: () => void }) {
             placeholder="Message JARVIS..."
             disabled={initializing || !activeId}
           />
+          <button
+            type="button"
+            className={`btn ${researchMode ? "research-active" : ""}`}
+            onClick={() => setResearchMode((current) => !current)}
+            disabled={loading || initializing || !activeId}
+            aria-pressed={researchMode}
+            title="Enable live web research for the next messages"
+          >
+            {researchMode ? "Research ON" : "Web Research"}
+          </button>
           <VoiceControls
             onTranscript={(t) => sendRef.current(t)}
             onError={setError}
