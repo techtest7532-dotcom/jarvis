@@ -18,7 +18,7 @@ export async function groqChat(
   const body: Record<string, unknown> = {
     model,
     messages,
-    temperature: 0.7,
+    temperature: options.browserSearch ? 1 : 0.7,
     max_completion_tokens: 2048,
   };
 
@@ -42,7 +42,18 @@ export async function groqChat(
   });
 
   if (!res.ok) {
-    throw new Error("Groq request failed with status " + res.status);
+    const errorBody = await res.text();
+    let detail = "";
+    try {
+      const parsed = JSON.parse(errorBody);
+      detail = parsed?.error?.message || parsed?.message || "";
+    } catch {
+      detail = errorBody;
+    }
+    throw new Error(
+      "Groq request failed (" + res.status + "): " +
+      String(detail).slice(0, 300)
+    );
   }
 
   const data = await res.json();

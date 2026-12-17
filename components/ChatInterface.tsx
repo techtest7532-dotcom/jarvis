@@ -64,6 +64,7 @@ export default function ChatInterface({ onLogout }: { onLogout: () => void }) {
   const deletingChats = useRef(new Set<string>());
   const conversationRequest = useRef(0);
   const creatingChat = useRef(false);
+  const sendingMessage = useRef(false);
 
   async function openConversation(id: string) {
     const requestId = ++conversationRequest.current;
@@ -179,8 +180,9 @@ export default function ChatInterface({ onLogout }: { onLogout: () => void }) {
     const conversationId = activeId;
     const requestId = conversationRequest.current;
 
-    if (!text || loading || !conversationId) return;
+    if (!text || loading || sendingMessage.current || !conversationId) return;
 
+    sendingMessage.current = true;
     const updated: Msg[] = [...messages, { role: "user", text }];
     setMessages(updated);
     setInput("");
@@ -271,6 +273,7 @@ export default function ChatInterface({ onLogout }: { onLogout: () => void }) {
         setConvoOn(false);
       }
     } finally {
+      sendingMessage.current = false;
       if (requestId === conversationRequest.current) {
         setLoading(false);
       }
