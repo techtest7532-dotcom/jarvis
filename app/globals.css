@@ -205,3 +205,15 @@ body {
   border-color: var(--line);
   color: var(--text);
 }
+
+/* JARVIS web research mode */
+.btn.research-active {
+  background: var(--cyan);
+  color: #001018;
+  box-shadow: 0 0 12px rgba(34, 211, 238, .25);
+}
+.msg a {
+  color: var(--cyan);
+  text-decoration: underline;
+  overflow-wrap: anywhere;
+}
