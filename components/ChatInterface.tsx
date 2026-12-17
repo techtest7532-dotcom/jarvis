@@ -12,6 +12,8 @@ type Conversation = {
   updated_at: string;
 };
 
+type MemorySuggestion = { category: string; content: string };
+
 const GREETING: Msg = {
   role: "jarvis",
   text: "Good evening. JARVIS online. How can I help you?",
@@ -26,6 +28,8 @@ export default function ChatInterface({ onLogout }: { onLogout: () => void }) {
   const [initializing, setInitializing] = useState(true);
   const [aiOnline, setAiOnline] = useState<boolean | null>(null);
   const [error, setError] = useState("");
+  const [memorySuggestions, setMemorySuggestions] = useState<MemorySuggestion[]>([]);
+  const [savingMemory, setSavingMemory] = useState("");
   const [voiceOn, setVoiceOn] = useState(false);
   const [convoOn, setConvoOn] = useState(false);
   const [listenTick, setListenTick] = useState(0);
@@ -43,6 +47,7 @@ export default function ChatInterface({ onLogout }: { onLogout: () => void }) {
     const requestId = ++conversationRequest.current;
     setError("");
     setLoading(false);
+    setMemorySuggestions([]);
     setActiveId("");
 
     const res = await fetch(`/api/conversations/${id}/messages`);
@@ -85,6 +90,7 @@ export default function ChatInterface({ onLogout }: { onLogout: () => void }) {
       ]);
 
       if (requestId === conversationRequest.current) {
+        setMemorySuggestions([]);
         setActiveId(conversation.id);
         setMessages([GREETING]);
         setLoading(false);
@@ -183,6 +189,41 @@ export default function ChatInterface({ onLogout }: { onLogout: () => void }) {
       ) return;
 
       setMessages((old) => [...old, { role: "jarvis", text: data.reply }]);
+
+      void fetch("/api/memories/suggestions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ conversationId }),
+      })
+        .then(async (response) => {
+          if (!response.ok) return;
+          const result = await response.json();
+
+          if (
+            requestId !== conversationRequest.current ||
+            conversationId !== activeId
+          ) return;
+
+          const incoming: MemorySuggestion[] = Array.isArray(result.suggestions)
+            ? result.suggestions
+            : [];
+
+          setMemorySuggestions((old) => {
+            const merged = [...old];
+            for (const item of incoming) {
+              if (
+                item &&
+                typeof item.content === "string" &&
+                !merged.some(
+                  (saved) =>
+                    saved.content.toLowerCase() === item.content.toLowerCase()
+                )
+              ) merged.push(item);
+            }
+            return merged.slice(0, 5);
+          });
+        })
+        .catch(() => {});
       if (voiceRef.current) {
         speak(data.reply, () => {
           if (convoRef.current) setListenTick((t) => t + 1);
@@ -211,6 +252,38 @@ export default function ChatInterface({ onLogout }: { onLogout: () => void }) {
         setLoading(false);
       }
     }
+  }
+
+  async function saveMemory(suggestion: MemorySuggestion) {
+    if (savingMemory) return;
+    setSavingMemory(suggestion.content);
+
+    try {
+      const res = await fetch("/api/memories", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(suggestion),
+      });
+      const data = await res.json();
+
+      if (!res.ok) {
+        throw new Error(data.error || "Could not save memory");
+      }
+
+      setMemorySuggestions((old) =>
+        old.filter((item) => item.content !== suggestion.content)
+      );
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not save memory");
+    } finally {
+      setSavingMemory("");
+    }
+  }
+
+  function dismissMemory(suggestion: MemorySuggestion) {
+    setMemorySuggestions((old) =>
+      old.filter((item) => item.content !== suggestion.content)
+    );
   }
 
   async function renameChat(chat: Conversation) {
@@ -358,6 +431,43 @@ export default function ChatInterface({ onLogout }: { onLogout: () => void }) {
             <div key={i} className={"msg " + m.role}>{m.text}</div>
           ))}
           {loading && <div className="msg jarvis">Thinking...</div>}
+
+          {memorySuggestions.length > 0 && (
+            <div className="memory-suggestions">
+              <div className="memory-suggestions-title">
+                JARVIS noticed something worth remembering
+              </div>
+              <div className="memory-suggestions-note">
+                Nothing is saved until you approve it.
+              </div>
+              {memorySuggestions.map((suggestion, index) => (
+                <div className="memory-suggestion" key={`${suggestion.category}-${index}`}>
+                  <div className="memory-suggestion-category">
+                    {suggestion.category}
+                  </div>
+                  <div className="memory-suggestion-content">
+                    {suggestion.content}
+                  </div>
+                  <div className="memory-suggestion-actions">
+                    <button
+                      className="btn"
+                      onClick={() => void saveMemory(suggestion)}
+                      disabled={!!savingMemory}
+                    >
+                      {savingMemory === suggestion.content ? "Saving..." : "Save"}
+                    </button>
+                    <button
+                      className="btn memory-dismiss"
+                      onClick={() => dismissMemory(suggestion)}
+                      disabled={!!savingMemory}
+                    >
+                      Dismiss
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
           {error && <div className="history-error">{error}</div>}
           <div ref={endRef} />
         </section>

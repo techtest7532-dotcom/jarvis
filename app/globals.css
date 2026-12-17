@@ -158,3 +158,50 @@ body {
 .inputbar { flex-wrap: wrap; }
 .inputbar input { flex: 1 1 100%; min-width: 0; }
 .inputbar .btn { flex: 1; padding: 12px 0; }
+
+/* Automatic long-term memory suggestions */
+.memory-suggestions {
+  width: 100%;
+  max-width: 620px;
+  align-self: center;
+  padding: 14px;
+  border: 1px solid var(--cyan);
+  border-radius: 12px;
+  background: rgba(11, 23, 48, 0.85);
+}
+.memory-suggestions-title {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  color: var(--cyan);
+}
+.memory-suggestions-note {
+  margin: 6px 0 12px;
+  font-size: 12px;
+  opacity: .7;
+}
+.memory-suggestion {
+  padding: 11px 0;
+  border-top: 1px solid var(--line);
+}
+.memory-suggestion-category {
+  margin-bottom: 5px;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  opacity: .6;
+}
+.memory-suggestion-content {
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.memory-suggestion-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+.memory-dismiss {
+  border-color: var(--line);
+  color: var(--text);
+}

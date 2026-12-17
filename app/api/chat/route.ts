@@ -137,10 +137,49 @@ export async function POST(req: Request) {
     history.push(lastMessage);
   }
 
+  // Load only the authenticated user's saved memories.
+  const { data: savedMemories, error: memoryError } = await auth.supabase
+    .from("memories")
+    .select("category,content,updated_at")
+    .order("updated_at", { ascending: false })
+    .limit(50);
+
+  if (memoryError) {
+    console.error("[JARVIS] memory retrieval failed");
+    return NextResponse.json(
+      { error: "Could not load your memories" },
+      { status: 503, headers: { "Cache-Control": "private, no-store" } }
+    );
+  }
+
+  // Bound memory context to avoid oversized prompts.
+  const memoryContext: { category: string; content: string }[] = [];
+  let memoryCharacters = 0;
+  const MAX_MEMORY_CONTEXT_CHARS = 12000;
+
+  for (const memory of savedMemories || []) {
+    const content = typeof memory.content === "string"
+      ? memory.content
+      : "";
+
+    if (
+      !content ||
+      content.length + memoryCharacters > MAX_MEMORY_CONTEXT_CHARS
+    ) {
+      continue;
+    }
+
+    memoryContext.push({
+      category: memory.category,
+      content,
+    });
+    memoryCharacters += content.length;
+  }
+
   const start = Date.now();
 
   try {
-    const reply = await askJarvis(history);
+    const reply = await askJarvis(history, memoryContext);
 
     if (persistent) {
       const { error: saveError } = await auth.supabase
