@@ -3,14 +3,9 @@ export type ChatMessage = {
   content: string;
 };
 
-export type GroqRequestOptions = {
-  browserSearch?: boolean;
-};
-
 export async function groqChat(
   messages: ChatMessage[],
-  model: string,
-  options: GroqRequestOptions = {}
+  model: string
 ): Promise<string> {
   const key = process.env.GROQ_API_KEY;
   if (!key) throw new Error("GROQ_API_KEY is missing");
@@ -18,18 +13,11 @@ export async function groqChat(
   const body: Record<string, unknown> = {
     model,
     messages,
-    temperature: options.browserSearch ? 1 : 0.7,
+    temperature: 0.7,
     max_completion_tokens: 2048,
   };
-
   if (model.startsWith("openai/gpt-oss")) {
     body.reasoning_effort = "low";
-  }
-
-  if (options.browserSearch) {
-    body.tools = [{ type: "browser_search" }];
-    body.tool_choice = "required";
-    body.citation_options = "enabled";
   }
 
   const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
@@ -42,18 +30,7 @@ export async function groqChat(
   });
 
   if (!res.ok) {
-    const errorBody = await res.text();
-    let detail = "";
-    try {
-      const parsed = JSON.parse(errorBody);
-      detail = parsed?.error?.message || parsed?.message || "";
-    } catch {
-      detail = errorBody;
-    }
-    throw new Error(
-      "Groq request failed (" + res.status + "): " +
-      String(detail).slice(0, 300)
-    );
+    throw new Error("Groq request failed with status " + res.status);
   }
 
   const data = await res.json();

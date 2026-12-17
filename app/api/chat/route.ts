@@ -39,14 +39,8 @@ export async function POST(req: Request) {
   const payload = body as {
     messages?: unknown;
     conversationId?: unknown;
-    research?: unknown;
   };
 
-  if (payload.research !== undefined && typeof payload.research !== "boolean") {
-    return NextResponse.json({ error: "Invalid research mode" }, { status: 400 });
-  }
-
-  const researchMode = payload.research === true;
   const raw = payload.messages;
 
   if (!Array.isArray(raw) || raw.length === 0 || raw.length > 40) {
@@ -91,13 +85,6 @@ export async function POST(req: Request) {
 
   if (!auth) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
-
-  if (researchMode && !rateLimit("research:" + auth.user.id, 3, 60_000)) {
-    return NextResponse.json(
-      { error: "Research limit reached. Please wait a minute before trying again." },
-      { status: 429, headers: { "Cache-Control": "private, no-store" } }
-    );
   }
 
   let history: ChatMessage[] = clientHistory;
@@ -192,7 +179,7 @@ export async function POST(req: Request) {
   const start = Date.now();
 
   try {
-    const reply = await askJarvis(history, memoryContext, { webSearch: researchMode });
+    const reply = await askJarvis(history, memoryContext);
 
     if (persistent) {
       const { error: saveError } = await auth.supabase
@@ -234,7 +221,7 @@ export async function POST(req: Request) {
       }
     }
 
-    console.info("[JARVIS] " + (researchMode ? "research" : "chat") + " ok in " + (Date.now() - start) + "ms");
+    console.info("[JARVIS] chat ok in " + (Date.now() - start) + "ms");
     return NextResponse.json({ reply }, { headers: {"Cache-Control": "private, no-store"} });
   } catch (e) {
     console.error("[JARVIS] chat failed: " + String(e));
