@@ -25,6 +25,7 @@ export default function ChatInterface({ onLogout }: { onLogout: () => void }) {
   const [messages, setMessages] = useState<Msg[]>([GREETING]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
+  const [researchMode, setResearchMode] = useState(false);
   const [initializing, setInitializing] = useState(true);
   const [aiOnline, setAiOnline] = useState<boolean | null>(null);
   const [error, setError] = useState("");
@@ -156,6 +157,7 @@ export default function ChatInterface({ onLogout }: { onLogout: () => void }) {
     const text = (override ?? input).trim();
     const conversationId = activeId;
     const requestId = conversationRequest.current;
+    const useResearch = researchMode;
 
     if (!text || loading || !conversationId) return;
 
@@ -166,72 +168,154 @@ export default function ChatInterface({ onLogout }: { onLogout: () => void }) {
     setError("");
 
     try {
-      const history = updated.slice(-40).map((m) => ({
-        role: m.role === "user" ? "user" : "assistant",
-        content: m.text,
-      }));
+      let reply = "";
 
-      const res = await fetch("/api/chat", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          conversationId,
-          messages: history,
-        }),
-      });
+      if (useResearch) {
+        const res = await fetch("/api/research", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            topic: text,
+            report: true,
+            conversationId,
+          }),
+        });
 
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Request failed");
+        const data = await res.json().catch(() => ({}));
+
+        if (!res.ok) {
+          throw new Error(data.error || "Research request failed");
+        }
+
+        const sources: { title: string; url: string }[] = Array.isArray(data.sources)
+          ? data.sources.filter(
+              (source: unknown): source is { title: string; url: string } => {
+                if (!source || typeof source !== "object") return false;
+                const item = source as Record<string, unknown>;
+                return (
+                  typeof item.title === "string" &&
+                  typeof item.url === "string"
+                );
+              }
+            )
+          : [];
+
+        if (typeof data.report === "string" && data.report.trim()) {
+          reply = data.report.trim();
+        } else if (sources.length > 0) {
+          const sourceList = sources
+            .map((source, index) =>
+              `[${index + 1}] ${source.title}\n${source.url}`
+            )
+            .join("\n\n");
+
+          reply =
+            "## Research report unavailable\n" +
+            "Sources were collected, but report generation was unavailable.\n\n" +
+            "## Sources\n" +
+            sourceList;
+        } else {
+          reply =
+            "JARVIS could not find usable sources for this topic. " +
+            "Try a more specific research question.";
+        }
+
+        // Save the original question and complete report in this conversation.
+        const saveRes = await fetch("/api/research/save", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ conversationId, topic: text, reply }),
+        });
+
+        if (!saveRes.ok) {
+          reply +=
+            "\n\n[Note: This research could not be saved to conversation history.]";
+        }
+      } else {
+        const history = updated.slice(-40).map((m) => ({
+          role: m.role === "user" ? "user" : "assistant",
+          content: m.text,
+        }));
+
+        const res = await fetch("/api/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ conversationId, messages: history }),
+        });
+
+        const data = await res.json();
+
+        if (!res.ok) {
+          throw new Error(data.error || "Request failed");
+        }
+
+        if (typeof data.reply !== "string") {
+          throw new Error("Invalid chat response");
+        }
+
+        reply = data.reply;
+      }
 
       if (
         requestId !== conversationRequest.current ||
         conversationId !== activeId
       ) return;
 
-      setMessages((old) => [...old, { role: "jarvis", text: data.reply }]);
+      setMessages((old) => [...old, { role: "jarvis", text: reply }]);
 
-      void fetch("/api/memories/suggestions", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ conversationId }),
-      })
-        .then(async (response) => {
-          if (!response.ok) return;
-          const result = await response.json();
-
-          if (
-            requestId !== conversationRequest.current ||
-            conversationId !== activeId
-          ) return;
-
-          const incoming: MemorySuggestion[] = Array.isArray(result.suggestions)
-            ? result.suggestions
-            : [];
-
-          setMemorySuggestions((old) => {
-            const merged = [...old];
-            for (const item of incoming) {
-              if (
-                item &&
-                typeof item.content === "string" &&
-                !merged.some(
-                  (saved) =>
-                    saved.content.toLowerCase() === item.content.toLowerCase()
-                )
-              ) merged.push(item);
-            }
-            return merged.slice(0, 5);
-          });
+      // Memory suggestions remain part of normal chat, not research requests.
+      if (!useResearch) {
+        void fetch("/api/memories/suggestions", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ conversationId }),
         })
-        .catch(() => {});
+          .then(async (response) => {
+            if (!response.ok) return;
+            const result = await response.json();
+
+            if (
+              requestId !== conversationRequest.current ||
+              conversationId !== activeId
+            ) return;
+
+            const incoming: MemorySuggestion[] = Array.isArray(result.suggestions)
+              ? result.suggestions
+              : [];
+
+            setMemorySuggestions((old) => {
+              const merged = [...old];
+              for (const item of incoming) {
+                if (
+                  item &&
+                  typeof item.content === "string" &&
+                  !merged.some(
+                    (saved) =>
+                      saved.content.toLowerCase() === item.content.toLowerCase()
+                  )
+                ) merged.push(item);
+              }
+              return merged.slice(0, 5);
+            });
+          })
+          .catch(() => {});
+      }
+
       if (voiceRef.current) {
-        speak(data.reply, () => {
+        const spokenReply =
+          useResearch && reply.length > 900
+            ? reply.slice(0, 900) + "... Full report is displayed in chat."
+            : reply;
+
+        speak(spokenReply, () => {
           if (convoRef.current) setListenTick((t) => t + 1);
         });
       } else if (convoRef.current) {
         setListenTick((t) => t + 1);
       }
+
       setAiOnline(true);
+
       try {
         await refreshConversations();
       } catch {
@@ -477,9 +561,19 @@ export default function ChatInterface({ onLogout }: { onLogout: () => void }) {
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && send()}
-            placeholder="Message JARVIS..."
+            placeholder={researchMode ? "Research a topic..." : "Message JARVIS..."}
             disabled={initializing || !activeId}
           />
+          <button
+            type="button"
+            className={`btn research-toggle${researchMode ? " active" : ""}`}
+            onClick={() => setResearchMode((value) => !value)}
+            disabled={loading || initializing}
+            aria-pressed={researchMode}
+            title="Toggle source-based web research"
+          >
+            {researchMode ? "Research ON" : "Research OFF"}
+          </button>
           <VoiceControls
             onTranscript={(t) => sendRef.current(t)}
             onError={setError}
@@ -501,7 +595,7 @@ export default function ChatInterface({ onLogout }: { onLogout: () => void }) {
             onClick={() => send()}
             disabled={loading || initializing || !activeId}
           >
-            Send
+            {researchMode ? "Research" : "Send"}
           </button>
         </div>
       </section>

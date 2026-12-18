@@ -205,3 +205,16 @@ body {
   border-color: var(--line);
   color: var(--text);
 }
+
+/* Research mode */
+.research-toggle {
+  white-space: nowrap;
+}
+.research-toggle.active {
+  border-color: var(--cyan);
+  color: var(--cyan);
+}
+.msg.jarvis {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
