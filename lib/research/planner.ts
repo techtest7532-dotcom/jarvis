@@ -12,20 +12,27 @@ function cleanDomain(value: unknown): string | null {
   const host = value.trim().toLowerCase()
     .replace(/^https?:\/\//, "")
     .replace(/^www\./, "")
-    .split("/")[0];
+    .split("/")[0]
+    .split(":")[0];
 
-  return /^[a-z0-9.-]+\.[a-z]{2,}$/.test(host) ? host : null;
+  if (
+    host.length > 253 ||
+    !/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(host)
+  ) return null;
+
+  return host;
 }
 
 function fallbackPlan(topic: string): ResearchPlan {
   return {
-    queries: [topic.slice(0, 150)],
+    queries: [topic.trim().slice(0, 150)],
     officialQuery: null,
     officialDomains: [],
   };
 }
 
 export async function planResearch(topic: string): Promise<ResearchPlan> {
+  const safeTopic = topic.trim().slice(0, 200);
   const today = new Date().toISOString().slice(0, 10);
 
   try {
@@ -33,42 +40,61 @@ export async function planResearch(topic: string): Promise<ResearchPlan> {
       {
         role: "system",
         content: `You are a search query planner. Date: ${today}.
-Return ONLY JSON:
+Return ONLY valid JSON:
 {"queries":["query 1","query 2"],"official_query":"query or empty","official_domains":["domain"]}
 
 Rules:
-- Exactly 2 short, distinct searches.
-- Preserve the user's actual question and geographic context.
-- For personal decisions, investigate costs and risks.
-- Add a current official-source search when relevant.
-- Only use domains you are confident exist.
-- Never invent statistics or answers.`,
+- Generate at most 2 distinct, complementary search queries.
+- Query 1 should directly investigate the user's question.
+- Query 2 should investigate a different important angle, such as risks, costs, evidence, or comparisons.
+- Preserve the user's exact geographic and time context.
+- Do not add a current-date restriction unless the question needs current information.
+- Add an official-source search only when a relevant official source is reasonably identifiable.
+- Only use plausible, relevant domains. Never invent a domain.
+- Do not answer the research question.
+- Keep queries concise.`,
       },
-      { role: "user", content: topic.slice(0, 200) },
+      { role: "user", content: safeTopic },
     ], 500);
 
     const match = text.match(/\{[\s\S]*\}/);
-    if (!match) return fallbackPlan(topic);
+    if (!match) return fallbackPlan(safeTopic);
 
     const obj = JSON.parse(match[0]);
 
-    const queries = (Array.isArray(obj.queries) ? obj.queries : [])
-      .filter((q: unknown) => typeof q === "string" && q.trim())
-      .map((q: string) => q.trim().slice(0, 150))
+    const rawQueries = Array.isArray(obj.queries) ? obj.queries : [];
+    const seenQueries = new Set<string>();
+
+    const queries = rawQueries
+      .filter((q: unknown): q is string =>
+        typeof q === "string" && q.trim().length >= 3
+      )
+      .map((q: string) => q.trim().replace(/\s+/g, " ").slice(0, 150))
+      .filter((q: string) => {
+        const key = q.toLowerCase();
+        if (seenQueries.has(key)) return false;
+        seenQueries.add(key);
+        return true;
+      })
       .slice(0, 2);
 
-    const domains = (Array.isArray(obj.official_domains)
-      ? obj.official_domains : [])
-      .map(cleanDomain)
-      .filter((d: string | null): d is string => d !== null)
-      .slice(0, 5);
+    const rawDomains: unknown[] = Array.isArray(obj.official_domains)
+      ? obj.official_domains
+      : [];
+
+    const domains = [...new Set(
+      rawDomains
+        .map(cleanDomain)
+        .filter((d: string | null): d is string => d !== null)
+    )].slice(0, 5);
 
     const officialQuery =
-      typeof obj.official_query === "string" && obj.official_query.trim()
-        ? obj.official_query.trim().slice(0, 150)
+      typeof obj.official_query === "string" &&
+      obj.official_query.trim().length >= 3
+        ? obj.official_query.trim().replace(/\s+/g, " ").slice(0, 150)
         : null;
 
-    if (!queries.length) return fallbackPlan(topic);
+    if (!queries.length) return fallbackPlan(safeTopic);
 
     return {
       queries,
@@ -76,6 +102,6 @@ Rules:
       officialDomains: domains,
     };
   } catch {
-    return fallbackPlan(topic);
+    return fallbackPlan(safeTopic);
   }
 }

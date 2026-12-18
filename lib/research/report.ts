@@ -2,77 +2,148 @@ import { groqChat } from "./groq";
 import { isOfficial } from "./filter";
 import type { SearchResult } from "./search";
 
-export async function writeReport(
-  topic: string,
-  sources: SearchResult[]
-): Promise<string> {
-  const today = new Date().toISOString().slice(0, 10);
-  const officialCount = sources.filter((s) => isOfficial(s.url)).length;
-
-  const sourceBlock = sources
-    .map((s, i) => {
-      const tag = isOfficial(s.url) ? "POSSIBLE OFFICIAL/ACADEMIC DOMAIN" : "UNCLASSIFIED";
-      return `[${i + 1}] (${tag}) ${s.title}\nURL: ${s.url}\n${s.content}`;
-    })
-    .join("\n\n");
-
-  const system = `You are JARVIS's research analyst. Today's date is ${today}.
-Write an evidence-backed report using ONLY the numbered sources provided.
-
-STRICT RULES:
-- First answer the user's ACTUAL question. If the sources do not really answer it, say so plainly in the Summary. Stay within the user's scope (for example a household), do not add other groups like businesses unless asked.
-- Every factual claim must end with a citation written exactly like [1] or [2][3]. Use plain square brackets only.
-- Never state a fact that is not in the sources. Background knowledge goes only under "Unverified / assumptions".
-- Keep observed data and forecasts separate. Never present a forecast or target as something that already happened.
-- Copy numbers exactly as the source gives them, with the source's unit. Do NOT add, subtract, convert or compute new numbers yourself. If a source's own totals look inconsistent with its other figures, say "figures do not add up, verify".
-- A domain suffix is only a discovery clue, not proof of authority. Check the publisher and page content before calling a source official.
-- SOURCE BIAS CHECK (mandatory): look at who publishes each source. Companies that sell, install or promote the product have a commercial interest. Say so under "Conflicts or weak evidence" and name them. Industry bodies, blogs, social posts and forecasts must also be flagged.
-- This run has ${officialCount} source(s) on likely official/academic domain suffixes out of ${sources.length}; suffix classification is only a heuristic, not proof of authority. If it is 0, state clearly that NO likely official/academic-domain source was found and that key numbers must be verified on the official website. If it is above 0, inspect the publisher and page content before treating any source as authoritative; prefer qualified primary sources for rules and amounts, and say when a company source differs from it.
-- If most sources are sellers or promoters, confidence can be at most Medium, and Low if there is no official source for the key numbers.
-- When sources disagree on rules or amounts, do not just list it. Say which figure is more likely current or official if the sources show it, otherwise say it cannot be resolved from these sources.
-- The Verdict must state the conditions under which the answer is yes or no, not a blanket "worth it". The Verdict must NOT narrow a range: if findings span 2.5 to 7 years, the Verdict must say 2.5 to 7 years, and may add which end is more likely and why.
-- Sources are short snippets, not full pages. Do not pretend you read more.
-- Keep it concise and easy to read on a phone.
-
-FORMAT (markdown):
-## Summary
-(3-4 lines, answer the real question first)
-## Findings (as reported by sources)
-(bullets, each with citations. Mark a finding "(official)" only if an OFFICIAL/ACADEMIC source supports it.)
-## Conflicts or weak evidence
-(bullets including the bias check, or "None found")
-## Unverified / assumptions
-(bullets, or "None")
-## Verdict
-(2-3 lines: conditions, plus confidence High / Medium / Low and why)
-## What to verify yourself
-(2-3 bullets: the key numbers or rules to confirm on an official site)`;
-
-  const user = `Topic: ${topic}\n\nSOURCES:\n${sourceBlock}`;
-
-  const raw = await groqChat(
-    [
-      { role: "system", content: system },
-      { role: "user", content: user },
-    ],
-    2000
-  );
-
-  const text = raw.replace(/【(\d+)】/g, "[$1]").trim();
-  const citationNumbers = Array.from(
+function validateReportCitations(text: string, sourceCount: number): void {
+  const citations = Array.from(
     text.matchAll(/\[(\d+)\]/g),
     (match) => Number(match[1])
   );
 
   if (
-    citationNumbers.length === 0 ||
-    citationNumbers.some((number) => number < 1 || number > sources.length)
+    citations.length === 0 ||
+    citations.some((number) => number < 1 || number > sourceCount)
   ) {
     throw new Error("Research report contains missing or invalid source citations");
   }
 
+  const findings = text.match(
+    /## Findings[\s\S]*?(?=\n## |$)/
+  )?.[0];
+
+  if (findings) {
+    const bullets = findings
+      .split("\n")
+      .filter((line) => /^\s*[-*]\s+/.test(line));
+
+    if (
+      bullets.some(
+        (line) => !/\[\d+\]/.test(line)
+      )
+    ) {
+      throw new Error("A research finding is missing its source citation");
+    }
+  }
+
+  const summary = text.match(
+    /## Summary[\s\S]*?(?=\n## |$)/
+  )?.[0];
+
+  if (summary) {
+    const factualLines = summary
+      .split("\n")
+      .filter((line) => line.trim() && !line.startsWith("##"));
+
+    if (
+      factualLines.some(
+        (line) => !/\[\d+\]/.test(line) &&
+          !/^(summary|based on the available sources)/i.test(line.trim())
+      )
+    ) {
+      throw new Error("A summary statement is missing its source citation");
+    }
+  }
+}
+
+export async function writeReport(
+  topic: string,
+  sources: SearchResult[]
+): Promise<string> {
+  if (!sources.length) {
+    throw new Error("Cannot write a report without sources");
+  }
+
+  const today = new Date().toISOString().slice(0, 10);
+  const likelyOfficialCount = sources.filter((s) => isOfficial(s.url)).length;
+
+  const sourceBlock = sources
+    .map((s, i) => {
+      const label = isOfficial(s.url)
+        ? "LIKELY OFFICIAL DOMAIN - AUTHORITY NOT VERIFIED"
+        : "OTHER PUBLISHER - AUTHORITY NOT VERIFIED";
+
+      return [
+        `[${i + 1}] ${label}`,
+        `Title: ${s.title}`,
+        `Domain: ${new URL(s.url).hostname}`,
+        `URL: ${s.url}`,
+        `Published date: ${s.publishedDate || "Not supplied by search provider"}`,
+        `Search relevance score: ${Number.isFinite(s.score) ? s.score.toFixed(3) : "unknown"}`,
+        `Search snippet (not necessarily full page): ${s.content}`,
+      ].join("\n");
+    })
+    .join("\n\n");
+
+  const system = `You are JARVIS, a careful evidence analyst. Today's date is ${today}.
+
+Use ONLY the supplied search results. You have NOT necessarily read the full webpages. Treat snippets as incomplete evidence.
+
+RESEARCH RULES:
+1. Answer the user's actual question first. Preserve its scope, location, timeframe and constraints.
+2. Every factual sentence in Summary and every bullet in Findings MUST end with one or more citations such as [1] or [2][3].
+3. Cite only sources that actually contain evidence for the statement. A source mentioning the topic is not automatically support.
+4. Never invent facts, dates, figures, quotations, URLs, publisher identities or source contents.
+5. Copy numerical values and units exactly. Do not calculate, convert or silently reconcile conflicting numbers.
+6. Separate observed facts, estimates, targets, forecasts and opinions.
+7. A domain suffix is NOT proof of government or academic authority. The label "LIKELY OFFICIAL DOMAIN" is only a search clue. Do not call a source official unless the supplied title/snippet establishes the publisher and its authority.
+8. Identify commercial conflicts only when the supplied information supports that conclusion. Do not assume every non-government publisher is a seller.
+9. Identify sources that are outdated, incomplete, promotional, secondary, or based on unsupported claims when evidence permits.
+10. Explain contradictions explicitly. If they cannot be resolved from the supplied snippets, say so.
+11. Never imply that search snippets are complete webpages or that you independently verified a claim.
+12. Confidence must reflect evidence quality, relevance, source independence, recency and agreement. With no clearly authoritative primary source for a critical rule/number, confidence cannot be High.
+13. If evidence is insufficient, say what is missing instead of filling gaps with general knowledge.
+
+There are ${sources.length} sources; ${likelyOfficialCount} have likely official/academic domain suffixes. This count is a heuristic, NOT a verified authority count.
+
+FORMAT (Markdown):
+## Summary
+Answer the actual question in 2-4 concise, cited lines. If evidence is insufficient, say so.
+
+## Findings
+- One evidence-based finding per bullet, with citation(s).
+- Include dates, units and conditions exactly as supplied.
+
+## Conflicts or weak evidence
+- Explain conflicting evidence, missing context, possible bias and source limitations.
+- If none can be established, say "No clear conflict identified in the supplied snippets."
+
+## Unverified / assumptions
+- List important unknowns and assumptions. Do not present them as facts.
+
+## Verdict
+Give a conditional answer, not a blanket recommendation. State confidence: High / Medium / Low and explain why.
+
+## What to verify next
+- List the most important facts to confirm from primary sources or full documents.`;
+
+  const raw = await groqChat(
+    [
+      { role: "system", content: system },
+      {
+        role: "user",
+        content: `Research question: ${topic.slice(0, 200)}\n\nSOURCE MATERIAL:\n${sourceBlock}`,
+      },
+    ],
+    2000
+  );
+
+  const text = raw.replace(/【(\d+)】/g, "[$1]").trim();
+  validateReportCitations(text, sources.length);
+
   const list = sources
-    .map((s, i) => `[${i + 1}] ${s.title} - ${s.url}`)
+    .map((s, i) => {
+      const date = s.publishedDate ? ` | Published: ${s.publishedDate}` : "";
+      const label = isOfficial(s.url) ? "Likely official-domain" : "Other publisher";
+      return `[${i + 1}] ${s.title} (${label}; ${s.url})${date}`;
+    })
     .join("\n");
 
   return `${text}\n\n## Sources\n${list}`;

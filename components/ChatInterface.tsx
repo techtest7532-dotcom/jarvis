@@ -4,7 +4,27 @@ import { useEffect, useRef, useState } from "react";
 import VoiceControls from "@/components/VoiceInterface";
 import { speak } from "@/lib/voice/speech";
 
-type Msg = { role: "user" | "jarvis"; text: string };
+type ResearchSource = {
+  title: string;
+  url: string;
+  domain?: string;
+  sourceType?: "likely-official" | "other-publisher";
+  publishedDate?: string | null;
+};
+
+type ResearchMeta = {
+  searchStatus: "complete" | "partial" | "unavailable";
+  reportStatus: "completed" | "not_requested" | "unavailable";
+  creditsUsed: number;
+  failedQueries: string[];
+  sources: ResearchSource[];
+};
+
+type Msg = {
+  role: "user" | "jarvis";
+  text: string;
+  research?: ResearchMeta;
+};
 type Conversation = {
   id: string;
   title: string;
@@ -169,6 +189,7 @@ export default function ChatInterface({ onLogout }: { onLogout: () => void }) {
 
     try {
       let reply = "";
+      let researchMeta: ResearchMeta | undefined;
 
       if (useResearch) {
         const res = await fetch("/api/research", {
@@ -187,18 +208,72 @@ export default function ChatInterface({ onLogout }: { onLogout: () => void }) {
           throw new Error(data.error || "Research request failed");
         }
 
-        const sources: { title: string; url: string }[] = Array.isArray(data.sources)
-          ? data.sources.filter(
-              (source: unknown): source is { title: string; url: string } => {
-                if (!source || typeof source !== "object") return false;
-                const item = source as Record<string, unknown>;
-                return (
-                  typeof item.title === "string" &&
-                  typeof item.url === "string"
-                );
+        const sources: ResearchSource[] = Array.isArray(data.sources)
+          ? data.sources.flatMap((source: unknown): ResearchSource[] => {
+              if (!source || typeof source !== "object") return [];
+              const item = source as Record<string, unknown>;
+
+              if (
+                typeof item.title !== "string" ||
+                typeof item.url !== "string"
+              ) return [];
+
+              try {
+                const url = new URL(item.url.trim());
+                if (
+                  (url.protocol !== "https:" && url.protocol !== "http:") ||
+                  url.username ||
+                  url.password
+                ) return [];
+
+                const title = item.title.trim().slice(0, 180);
+                if (!title) return [];
+
+                return [{
+                  title,
+                  url: url.toString(),
+                  domain:
+                    typeof item.domain === "string"
+                      ? item.domain.slice(0, 253)
+                      : url.hostname,
+                  sourceType:
+                    item.sourceType === "likely-official"
+                      ? "likely-official"
+                      : "other-publisher",
+                  publishedDate:
+                    typeof item.publishedDate === "string"
+                      ? item.publishedDate.slice(0, 80)
+                      : null,
+                }];
+              } catch {
+                return [];
               }
-            )
+            })
           : [];
+
+        researchMeta = {
+          searchStatus:
+            data.searchStatus === "complete" ||
+            data.searchStatus === "partial"
+              ? data.searchStatus
+              : "unavailable",
+          reportStatus:
+            data.reportStatus === "completed" ||
+            data.reportStatus === "not_requested"
+              ? data.reportStatus
+              : "unavailable",
+          creditsUsed:
+            typeof data.creditsUsed === "number" &&
+            Number.isFinite(data.creditsUsed)
+              ? Math.max(0, Math.floor(data.creditsUsed))
+              : 0,
+          failedQueries: Array.isArray(data.failedQueries)
+            ? data.failedQueries.filter(
+                (item: unknown): item is string => typeof item === "string"
+              ).slice(0, 3)
+            : [],
+          sources,
+        };
 
         if (typeof data.report === "string" && data.report.trim()) {
           reply = data.report.trim();
@@ -218,6 +293,40 @@ export default function ChatInterface({ onLogout }: { onLogout: () => void }) {
           reply =
             "JARVIS could not find usable sources for this topic. " +
             "Try a more specific research question.";
+        }
+
+        // Persist execution metadata alongside the report for chat history.
+        if (researchMeta) {
+          const searchLabel =
+            researchMeta.searchStatus === "complete"
+              ? "Complete"
+              : researchMeta.searchStatus === "partial"
+                ? "Partial"
+                : "Unavailable";
+
+          const reportLabel =
+            researchMeta.reportStatus === "completed"
+              ? "Generated"
+              : "Unavailable";
+
+          const executionNotes = [
+            "",
+            "## Research execution",
+            `- Search status: ${searchLabel}`,
+            `- Report status: ${reportLabel}`,
+            `- Sources collected: ${researchMeta.sources.length}`,
+            `- Search requests: ${researchMeta.creditsUsed}`,
+            ...(
+              researchMeta.failedQueries.length
+                ? [
+                    "- Failed searches:",
+                    ...researchMeta.failedQueries.map((query) => `  - ${query}`),
+                  ]
+                : []
+            ),
+          ];
+
+          reply += "\n" + executionNotes.join("\n");
         }
 
         // Save the original question and complete report in this conversation.
@@ -261,7 +370,10 @@ export default function ChatInterface({ onLogout }: { onLogout: () => void }) {
         conversationId !== activeId
       ) return;
 
-      setMessages((old) => [...old, { role: "jarvis", text: reply }]);
+      setMessages((old) => [
+        ...old,
+        { role: "jarvis", text: reply, research: researchMeta },
+      ]);
 
       // Memory suggestions remain part of normal chat, not research requests.
       if (!useResearch) {
@@ -512,7 +624,70 @@ export default function ChatInterface({ onLogout }: { onLogout: () => void }) {
         <section className="chat">
           {initializing && <div className="msg jarvis">Loading conversations...</div>}
           {messages.map((m, i) => (
-            <div key={i} className={"msg " + m.role}>{m.text}</div>
+            <div key={i} className={"msg " + m.role}>
+              <div>{m.text}</div>
+
+              {m.research && (
+                <div className="research-details">
+                  <div className="research-status">
+                    <span className={`research-status-dot ${m.research.searchStatus}`} />
+                    {m.research.searchStatus === "complete"
+                      ? "Research complete"
+                      : m.research.searchStatus === "partial"
+                        ? "Partial research"
+                        : "Sources unavailable"}
+                    <span className="research-meta">
+                      {m.research.sources.length} sources · {m.research.creditsUsed} searches
+                    </span>
+                  </div>
+
+                  {m.research.reportStatus === "unavailable" && (
+                    <p className="research-warning">
+                      Report generation was unavailable. Showing collected sources instead.
+                    </p>
+                  )}
+
+                  {m.research.failedQueries.length > 0 && (
+                    <p className="research-warning">
+                      {m.research.failedQueries.length} search request(s) failed. Results may be incomplete.
+                    </p>
+                  )}
+
+                  {m.research.sources.length > 0 && (
+                    <div className="research-sources">
+                      <div className="research-sources-heading">RESEARCH SOURCES</div>
+                      {m.research.sources.map((source, index) => (
+                        <a
+                          className="research-source"
+                          href={source.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          key={`${source.url}-${index}`}
+                        >
+                          <span className="research-source-number">[{index + 1}]</span>
+                          <span className="research-source-info">
+                            <span className="research-source-title">{source.title}</span>
+                            <span className="research-source-domain">
+                              {source.domain || (() => {
+                                try { return new URL(source.url).hostname; }
+                                catch { return "External source"; }
+                              })()}
+                              {source.sourceType === "likely-official" && (
+                                <span className="research-source-tag">Likely official domain</span>
+                              )}
+                              {source.publishedDate && (
+                                <span> · {source.publishedDate}</span>
+                              )}
+                            </span>
+                          </span>
+                          <span className="research-source-open">↗</span>
+                        </a>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
           ))}
           {loading && <div className="msg jarvis">Thinking...</div>}
 

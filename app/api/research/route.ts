@@ -33,29 +33,57 @@ async function collect(topic: string, withReport: boolean) {
   const plan = await planResearch(topic);
   const provider = getSearchProvider();
 
-  const searches: Promise<SearchResponse>[] = plan.queries
-    .slice(0, 2)
-    .map((query) => provider.search(query, 5));
+  const searches: {
+    query: string;
+    run: Promise<SearchResponse>;
+  }[] = plan.queries.slice(0, 2).map((query) => ({
+    query,
+    run: provider.search(query, 5),
+  }));
 
   if (plan.officialQuery && plan.officialDomains.length > 0) {
-    searches.push(
-      provider.search(
+    searches.push({
+      query: plan.officialQuery,
+      run: provider.search(
         plan.officialQuery,
         4,
         plan.officialDomains
-      ).catch((): SearchResponse => ({
-        provider: provider.name,
-        query: plan.officialQuery!,
-        results: [],
-      }))
-    );
+      ),
+    });
   }
 
-  const responses = await Promise.all(searches);
+  // Preserve successful search results even if another search fails.
+  const settled = await Promise.allSettled(
+    searches.map((item) => item.run)
+  );
+
+  const successfulResponses: SearchResponse[] = [];
+  const failedQueries: string[] = [];
+
+  settled.forEach((result, index) => {
+    if (result.status === "fulfilled") {
+      successfulResponses.push(result.value);
+    } else {
+      failedQueries.push(searches[index].query);
+      console.error(
+        "[JARVIS] search query failed:",
+        searches[index].query,
+        String(result.reason)
+      );
+    }
+  });
+
   const sources = cleanResults(
-    responses.flatMap((item) => item.results),
+    successfulResponses.flatMap((item) => item.results),
     8
   );
+
+  const searchStatus: "complete" | "partial" | "unavailable" =
+    sources.length === 0
+      ? "unavailable"
+      : failedQueries.length > 0
+        ? "partial"
+        : "complete";
 
   let report: string | null = null;
   let reportStatus: "completed" | "not_requested" | "unavailable" =
@@ -66,7 +94,10 @@ async function collect(topic: string, withReport: boolean) {
       report = await writeReport(topic, sources);
       reportStatus = "completed";
     } catch (error) {
-      console.error("[JARVIS] report generation failed:", String(error));
+      console.error(
+        "[JARVIS] report generation failed:",
+        String(error)
+      );
     }
   }
 
@@ -78,6 +109,8 @@ async function collect(topic: string, withReport: boolean) {
     report,
     reportStatus,
     sourceCount: sources.length,
+    searchStatus,
+    failedQueries,
   };
 }
 
