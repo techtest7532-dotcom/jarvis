@@ -11,26 +11,76 @@ const MULTI_PART_SUFFIXES = [
   "firm.in", "net.in", "org.in", "com.br", "co.nz",
 ];
 
-export type SourceType =
-  | "likely-official"
+// Exact publisher families maintained by the application. A match identifies
+// the domain family, not the authenticity or accuracy of an individual page.
+const KNOWN_PRIMARY_DOMAINS = [
+  "openai.com",
+  "anthropic.com",
+  "ai.google.dev",
+  "cloud.google.com",
+  "deepmind.google",
+  "groq.com",
+  "mistral.ai",
+  "cohere.com",
+  "perplexity.ai",
+];
+
+export type SourceType = "likely-official" | "other-publisher";
+export type AuthorityClass =
+  | "known-primary-domain"
+  | "government-domain-hint"
+  | "academic-domain-hint"
   | "other-publisher";
 
 export interface CleanSearchResult extends SearchResult {
   domain: string;
   sourceType: SourceType;
+  authorityClass: AuthorityClass;
 }
 
 export function hostOf(url: string): string | null {
   try {
     const parsed = new URL(url);
-    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
-      return null;
-    }
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
     if (parsed.username || parsed.password) return null;
     return parsed.hostname.toLowerCase().replace(/^www\./, "");
   } catch {
     return null;
   }
+}
+
+function hostMatches(host: string, domain: string): boolean {
+  return host === domain || host.endsWith(`.${domain}`);
+}
+
+export function classifyAuthority(url: string): AuthorityClass {
+  const host = hostOf(url);
+  if (!host) return "other-publisher";
+
+  if (KNOWN_PRIMARY_DOMAINS.some((domain) => hostMatches(host, domain))) {
+    return "known-primary-domain";
+  }
+
+  if (
+    host === "gov.in" || host.endsWith(".gov.in") ||
+    host === "nic.in" || host.endsWith(".nic.in") ||
+    host === "gov" || host.endsWith(".gov")
+  ) {
+    return "government-domain-hint";
+  }
+
+  if (host.endsWith(".edu") || host.endsWith(".ac.in")) {
+    return "academic-domain-hint";
+  }
+
+  return "other-publisher";
+}
+
+/** Backward-compatible discovery hint. It is not proof of authority. */
+export function isOfficial(url: string): boolean {
+  const authority = classifyAuthority(url);
+  return authority === "government-domain-hint" ||
+    authority === "academic-domain-hint";
 }
 
 function siteKey(host: string): string {
@@ -40,48 +90,33 @@ function siteKey(host: string): string {
   return MULTI_PART_SUFFIXES.includes(suffix) ? lastThree : suffix;
 }
 
-function isBlocked(url: string): boolean {
+/** Stable publisher family; known providers collapse all subdomains to their registered family. */
+export function publisherKey(url: string): string | null {
   const host = hostOf(url);
-  if (!host) return true;
-
-  return BLOCKED_DOMAINS.some(
-    (domain) => host === domain || host.endsWith("." + domain)
+  if (!host) return null;
+  return (
+    KNOWN_PRIMARY_DOMAINS.find((domain) => hostMatches(host, domain)) ??
+    siteKey(host)
   );
 }
 
-/**
- * Domain suffixes are discovery hints only. This does NOT verify
- * government ownership, academic status, or publisher authority.
- */
-export function isOfficial(url: string): boolean {
+function isBlocked(url: string): boolean {
   const host = hostOf(url);
-  if (!host) return false;
-
-  return (
-    host === "gov.in" ||
-    host.endsWith(".gov.in") ||
-    host === "nic.in" ||
-    host.endsWith(".nic.in") ||
-    host === "gov" ||
-    host.endsWith(".gov") ||
-    host.endsWith(".edu") ||
-    host.endsWith(".ac.in")
-  );
+  if (!host) return true;
+  return BLOCKED_DOMAINS.some((domain) => hostMatches(host, domain));
 }
 
 function canonicalUrl(value: string): string | null {
   try {
     const url = new URL(value);
     if (url.protocol !== "https:" && url.protocol !== "http:") return null;
-
     url.hash = "";
 
     for (const key of [...url.searchParams.keys()]) {
+      const lower = key.toLowerCase();
       if (
-        key.toLowerCase().startsWith("utm_") ||
-        ["gclid", "fbclid", "mc_cid", "mc_eid", "ref", "source"].includes(
-          key.toLowerCase()
-        )
+        lower.startsWith("utm_") ||
+        ["gclid", "fbclid", "mc_cid", "mc_eid", "ref", "source"].includes(lower)
       ) {
         url.searchParams.delete(key);
       }
@@ -105,7 +140,6 @@ export function cleanResults(
   for (const result of results) {
     const domain = hostOf(result.url);
     const normalizedUrl = canonicalUrl(result.url);
-
     if (!domain || !normalizedUrl || isBlocked(result.url)) continue;
     if (seenUrls.has(normalizedUrl)) continue;
     seenUrls.add(normalizedUrl);
@@ -113,30 +147,36 @@ export function cleanResults(
     const score = Number.isFinite(result.score)
       ? Math.min(Math.max(result.score, 0), 1)
       : 0;
-
     const title = result.title.replace(/\s+/g, " ").trim().slice(0, 180);
-    const content = result.content.replace(/\s+/g, " ").trim().slice(0, 1800);
-
+    const content = result.content.replace(/\s+/g, " ").trim().slice(0, 6000);
     if (!title || !content) continue;
 
+    const authorityClass = classifyAuthority(normalizedUrl);
     candidates.push({
       title,
       url: normalizedUrl,
       content,
       score,
       publishedDate: result.publishedDate ?? null,
+      contentType: result.contentType ?? "search-snippet",
       domain,
-      sourceType: isOfficial(normalizedUrl)
-        ? "likely-official"
-        : "other-publisher",
+      authorityClass,
+      sourceType: isOfficial(normalizedUrl) ? "likely-official" : "other-publisher",
     });
   }
 
-  candidates.sort((a, b) => {
-    const authorityA = a.sourceType === "likely-official" ? 0.08 : 0;
-    const authorityB = b.sourceType === "likely-official" ? 0.08 : 0;
-    return (b.score + authorityB) - (a.score + authorityA);
-  });
+  const authorityWeight: Record<AuthorityClass, number> = {
+    "known-primary-domain": 0.16,
+    "government-domain-hint": 0.12,
+    "academic-domain-hint": 0.08,
+    "other-publisher": 0,
+  };
+
+  candidates.sort(
+    (a, b) =>
+      (b.score + authorityWeight[b.authorityClass]) -
+      (a.score + authorityWeight[a.authorityClass])
+  );
 
   const selected: CleanSearchResult[] = [];
   const selectedSites = new Set<string>();
@@ -144,7 +184,6 @@ export function cleanResults(
 
   for (const item of candidates) {
     const key = siteKey(item.domain);
-
     if (!selectedSites.has(key) && selected.length < limit) {
       selected.push(item);
       selectedSites.add(key);
