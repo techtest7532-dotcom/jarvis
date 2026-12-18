@@ -25,7 +25,10 @@ export async function groqChat(
         model,
         messages,
         temperature: 0.2,
-        max_completion_tokens: Math.min(Math.max(maxTokens, 256), 2200),
+        max_completion_tokens: Math.min(Math.max(maxTokens, 256), 6000),
+        ...(model.startsWith("openai/gpt-oss-")
+          ? { reasoning_effort: "low", include_reasoning: false }
+          : {}),
       }),
       signal: AbortSignal.timeout(30_000),
       cache: "no-store",
@@ -45,10 +48,19 @@ export async function groqChat(
   }
 
   const data = await res.json();
-  const content = data.choices?.[0]?.message?.content;
+  const choice = data.choices?.[0];
+  const content = choice?.message?.content;
 
   if (typeof content !== "string" || !content.trim()) {
-    throw new Error("Groq returned an empty response");
+    const finishReason = choice?.finish_reason || "unknown";
+    console.error("[JARVIS] Groq empty completion:", {
+      model,
+      finishReason,
+      completionTokens: data.usage?.completion_tokens ?? "unknown",
+    });
+    throw new Error(
+      `Groq returned an empty response (finish_reason=${finishReason})`
+    );
   }
 
   return content;

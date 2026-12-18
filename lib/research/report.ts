@@ -132,7 +132,7 @@ Give a conditional answer, not a blanket recommendation. State confidence: High 
         content: `Research question: ${topic.slice(0, 200)}\n\nSOURCE MATERIAL:\n${sourceBlock}`,
       },
     ],
-    2000
+    5000
   );
 
   const text = raw.replace(/【(\d+)】/g, "[$1]").trim();
