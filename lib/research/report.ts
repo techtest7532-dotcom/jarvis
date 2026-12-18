@@ -38,17 +38,15 @@ function validateReportCitations(text: string, sourceCount: number): void {
   )?.[0];
 
   if (summary) {
-    const factualLines = summary
+    const summaryBullets = summary
       .split("\n")
-      .filter((line) => line.trim() && !line.startsWith("##"));
+      .filter((line) => /^\s*[-*]\s+/.test(line));
 
     if (
-      factualLines.some(
-        (line) => !/\[\d+\]/.test(line) &&
-          !/^(summary|based on the available sources)/i.test(line.trim())
-      )
+      summaryBullets.length === 0 ||
+      summaryBullets.some((line) => !/\[\d+\]/.test(line))
     ) {
-      throw new Error("A summary statement is missing its source citation");
+      throw new Error("A summary bullet is missing its source citation");
     }
   }
 }
@@ -105,7 +103,7 @@ There are ${sources.length} sources; ${likelyOfficialCount} have likely official
 
 FORMAT (Markdown):
 ## Summary
-Answer the actual question in 2-4 concise, cited lines. If evidence is insufficient, say so.
+Answer the actual question in 2-4 concise bullet points. Every factual bullet MUST end with citation(s), such as [1] or [2][3]. Do not write uncited prose in Summary. If evidence is insufficient, say so with citations.
 
 ## Findings
 - One evidence-based finding per bullet, with citation(s).
